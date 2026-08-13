@@ -183,7 +183,9 @@ const sendDm = async ({ telegramUserId, message, label }) => {
 };
 
 const setupCommands = (template) => {
-  bot.onText(/\/start/, async (msg) => {
+  bot.onText(/^\/start$/, async (msg) => {
+    if (msg.chat.type !== 'private') return;
+
     const message = template.render(template.startLines, {});
     try {
       await telegramCall(
