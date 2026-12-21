@@ -26,15 +26,6 @@ const getEventTimestampMs = (issue) => {
   return ms;
 };
 
-const addToCache = (key) => {
-  if (requestCache.size >= REQUEST_CACHE_MAX) {
-    const firstKey = requestCache.keys().next().value;
-    requestCache.delete(firstKey);
-  }
-  requestCache.set(key, Date.now());
-  setTimeout(() => requestCache.delete(key), REQUEST_CACHE_TTL_MS);
-};
-
 const checkSignature = (signature, body, secret) => {
   try {
     const expected = crypto
@@ -54,16 +45,16 @@ const checkSignature = (signature, body, secret) => {
 const parseBody = (body) => {
   try {
     const parsed = JSON.parse(body.toString());
-    const { event, action, activity, data } = parsed;
+    const { event, action: rawAction, activity, data } = parsed;
 
     if (!data) return null;
+    const action = rawAction === 'create' ? 'created' : rawAction;
     const project = data.project || parsed.project;
 
     if (event === 'issue_comment') {
       return {
         event,
         action,
-        webhookId: parsed.webhook_id || null,
         activity,
         created_by: data.actor || data.created_by || parsed.created_by,
         commentData: {
@@ -100,7 +91,6 @@ const parseBody = (body) => {
     return {
       event,
       action,
-      webhookId: parsed.webhook_id || null,
       activity,
       created_by: data.created_by || parsed.created_by,
       issue: {
@@ -147,18 +137,25 @@ const parsePayload = (req, res, next) => {
 };
 
 const checkDuplicate = (req, res, next) => {
-  const action = res.locals.payload.action;
+  const { action, event, issue, commentData } = res.locals.payload;
   res.locals.action = action;
 
-  const webhookId = res.locals.payload.webhookId;
-  if (action !== 'created') return next();
+  if (action !== 'created' || (event !== 'issue' && event !== 'issue_comment')) return next();
 
-  const requestId = webhookId ? String(webhookId) : `${res.locals.payload.issue.id}-${action}`;
+  // Plane's webhook_id identifies the subscription, not the event.
+  const entityId = event === 'issue_comment' ? commentData.id : issue.id;
+  if (!entityId) return next();
 
-  if (requestCache.has(requestId)) return res.sendStatus(200);
+  const key = `${event}:${entityId}`;
+  const now = Date.now();
+  if (requestCache.get(key) > now) return res.sendStatus(200);
 
-  addToCache(requestId);
-  res.locals.dedupRequestId = requestId;
+  requestCache.delete(key);
+  if (requestCache.size >= REQUEST_CACHE_MAX) {
+    requestCache.delete(requestCache.keys().next().value);
+  }
+  requestCache.set(key, now + REQUEST_CACHE_TTL_MS);
+  res.locals.dedupKey = key;
   next();
 };
 
@@ -333,8 +330,8 @@ const handleNotification = (config) => async (req, res) => {
     return res.sendStatus(200);
   } catch (error) {
     logger.error('Webhook processing failed', { error: error.message, stack: error.stack });
-    if (res.locals.dedupRequestId) {
-      requestCache.delete(res.locals.dedupRequestId);
+    if (res.locals.dedupKey) {
+      requestCache.delete(res.locals.dedupKey);
     }
     return res.status(500).send('Webhook processing failed');
   }
