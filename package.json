@@ -1,6 +1,6 @@
 {
   "name": "plane-telegram-webhooks",
-  "version": "1.0.8",
+  "version": "1.1.0",
   "description": "Forwards Plane webhook events to Telegram",
   "main": "app/app.js",
   "scripts": {
