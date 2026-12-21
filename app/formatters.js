@@ -341,14 +341,14 @@ const generateTaskNumber = (projectIdentifier, sequenceId) => {
   return `${projectIdentifier || 'TASK'}-${sequenceId || '?'}`;
 };
 
-const formatArray = (arr, key) => arr?.filter(Boolean).map(item => item[key]).join(', ') || '';
-
 const toHashtag = (name) => {
   const trimmed = String(name || '').trim();
   if (!trimmed) return '';
-  const slug = trimmed.replace(/[\s\-\[\]\{\}]+/g, '_');
+  const slug = trimmed.replace(/[\s\-\[\]\{\}.,]+/g, '_');
   return `#${slug}`;
 };
+
+const formatHashtags = (items) => items?.map(item => toHashtag(item?.name)).filter(Boolean).join(', ') || '';
 
 module.exports = {
   escapeHtml,
@@ -357,6 +357,5 @@ module.exports = {
   translatePriority,
   translateState,
   generateTaskNumber,
-  formatArray,
-  toHashtag
+  formatHashtags
 };
