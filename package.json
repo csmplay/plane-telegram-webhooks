@@ -10,12 +10,12 @@
   },
   "license": "AGPL-3.0",
   "dependencies": {
-    "better-sqlite3": "^12.6.2",
-    "cron-parser": "^5.5.0",
-    "dotenv": "^16.4.5",
-    "express": "^4.18.2",
-    "node-telegram-bot-api": "^0.64.0",
-    "sanitize-html": "^2.17.1"
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.10.0",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "node-telegram-bot-api": "^2.5.0",
+    "sanitize-html": "^2.17.7"
   },
   "packageManager": "yarn@4.13.0+sha512.5c20ba010c99815433e5c8453112165e673f1c7948d8d2b267f4b5e52097538658388ebc9f9580656d9b75c5cc996f990f611f99304a2197d4c56d21eea370e7"
 }

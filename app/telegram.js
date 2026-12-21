@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 CyberSport Masters <git@csmpro.ru>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-const TelegramBot = require('node-telegram-bot-api');
+const { Bot, isTransientError } = require('node-telegram-bot-api');
 const logger = require('./logger');
 const { getHealthData } = require('./health');
 
 let bot = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const getErrorMessage = (error) => error?.description || error?.message || String(error);
 
 const telegramCall = async (fn, context = {}) => {
   const MAX_ATTEMPTS = 3;
@@ -16,22 +18,23 @@ const telegramCall = async (fn, context = {}) => {
     try {
       return await fn();
     } catch (error) {
-      const isRateLimit = error.message?.includes('429 Too Many Requests');
-      const isServerError = error.message?.includes('500') || error.message?.includes('502') || error.message?.includes('503');
-      const isConnectionError = error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED' || error.message?.includes('ECONNRESET') || error.message?.includes('ETIMEDOUT') || error.message?.includes('socket');
+      const errorMessage = getErrorMessage(error);
+      const isRateLimit = error?.errorCode === 429 || errorMessage.includes('429 Too Many Requests') || errorMessage.includes('Too Many Requests');
+      const isServerError = (error?.errorCode >= 500 && error?.errorCode < 600) || /\b(?:500|502|503)\b/.test(errorMessage);
+      const isConnectionError = isTransientError(error) || error?.code === 'ECONNRESET' || error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || errorMessage.includes('socket');
 
       if ((isRateLimit || isServerError || isConnectionError) && attempt < MAX_ATTEMPTS) {
         let waitMs = 1000 * attempt;
+        const retryAfter = error?.retryAfter ?? error?.parameters?.retry_after;
 
-        if (isRateLimit) {
-          const match = error.message.match(/retry after (\d+)/);
-          if (match) waitMs = parseInt(match[1], 10) * 1000;
+        if (isRateLimit && Number.isFinite(retryAfter)) {
+          waitMs = retryAfter * 1000;
         }
 
         logger.warn(`Telegram API retry (attempt ${attempt}/${MAX_ATTEMPTS})`, {
           ...context,
           waitMs,
-          error: error.message
+          error: errorMessage
         });
         await sleep(waitMs);
         continue;
@@ -43,7 +46,7 @@ const telegramCall = async (fn, context = {}) => {
 };
 
 const init = (env) => {
-  bot = new TelegramBot(env.TELEGRAM_BOT_TOKEN, { polling: false });
+  bot = new Bot(env.TELEGRAM_BOT_TOKEN, { maxRetries: 0 });
 };
 
 const setStartMessage = ({ env, db, template, debounce, cleanup }) => {
@@ -56,20 +59,23 @@ const setStartMessage = ({ env, db, template, debounce, cleanup }) => {
     try {
       if (startMessageId) {
         await telegramCall(
-          () => bot.editMessageText(message, {
+          () => bot.api.editMessageText({
             chat_id: env.TELEGRAM_CHAT_ID,
             message_id: startMessageId,
+            text: message,
             parse_mode: 'HTML',
-            disable_web_page_preview: true
+            link_preview_options: { is_disabled: true }
           }),
           { action: 'editStartMessage' }
         );
         logger.debug('Start message updated', { messageId: startMessageId });
       } else {
         const sentMessage = await telegramCall(
-          () => bot.sendMessage(env.TELEGRAM_CHAT_ID, message, {
+          () => bot.api.sendMessage({
+            chat_id: env.TELEGRAM_CHAT_ID,
+            text: message,
             parse_mode: 'HTML',
-            disable_web_page_preview: true,
+            link_preview_options: { is_disabled: true },
             message_thread_id: env.TELEGRAM_THREAD_ID ? parseInt(env.TELEGRAM_THREAD_ID, 10) : undefined
           }),
           { action: 'sendStartMessage' }
@@ -79,10 +85,10 @@ const setStartMessage = ({ env, db, template, debounce, cleanup }) => {
         logger.info('Start message sent', { messageId: startMessageId });
       }
     } catch (error) {
-      if (error.response && error.response.body && error.response.body.description === 'Bad Request: message is not modified') {
+      if (getErrorMessage(error).includes('message is not modified')) {
         logger.info('Start message is not modified, skipping update');
       } else {
-        logger.error('Failed to update start message', { error: error.message, code: error.code, stack: error.stack });
+        logger.error('Failed to update start message', { error: getErrorMessage(error), code: error?.code, stack: error?.stack });
       }
     }
   };
@@ -97,7 +103,7 @@ const sendNotification = async ({ message, taskId, taskNumber, chatId, threadId 
   try {
     const options = {
       parse_mode: 'HTML',
-      disable_web_page_preview: true
+      link_preview_options: { is_disabled: true }
     };
 
     if (threadId) {
@@ -105,7 +111,7 @@ const sendNotification = async ({ message, taskId, taskNumber, chatId, threadId 
     }
 
     const sentMessage = await telegramCall(
-      () => bot.sendMessage(chatId, message, options),
+      () => bot.api.sendMessage({ chat_id: chatId, text: message, ...options }),
       { action: 'sendNotification', taskNumber }
     );
     const db = require('./database');
@@ -114,7 +120,7 @@ const sendNotification = async ({ message, taskId, taskNumber, chatId, threadId 
     logger.info(`Sent to Telegram`, { taskNumber, messageId: sentMessage.message_id });
     return sentMessage.message_id;
   } catch (error) {
-    logger.error(`Telegram send failed`, { taskNumber, error: error.message, code: error.code });
+    logger.error(`Telegram send failed`, { taskNumber, error: getErrorMessage(error), code: error?.code });
     return null;
   }
 };
@@ -126,11 +132,12 @@ const editNotification = async ({ message, taskId, taskNumber, chatId }) => {
 
   try {
     await telegramCall(
-      () => bot.editMessageText(message, {
+      () => bot.api.editMessageText({
         chat_id: chatId,
         message_id: messageId,
+        text: message,
         parse_mode: 'HTML',
-        disable_web_page_preview: true
+        link_preview_options: { is_disabled: true }
       }),
       { action: 'editNotification', taskNumber }
     );
@@ -138,12 +145,11 @@ const editNotification = async ({ message, taskId, taskNumber, chatId }) => {
     logger.info(`Edited in Telegram`, { taskNumber, messageId });
     return messageId;
   } catch (error) {
-    // noop
-    if (error.message?.includes('message is not modified')) {
+    if (getErrorMessage(error).includes('message is not modified')) {
       logger.info(`Message unchanged, skipped edit`, { taskNumber });
       return messageId;
     }
-    logger.error(`Telegram edit failed`, { taskNumber, error: error.message, code: error.code });
+    logger.error(`Telegram edit failed`, { taskNumber, error: getErrorMessage(error), code: error?.code });
     return null;
   }
 };
@@ -151,13 +157,13 @@ const editNotification = async ({ message, taskId, taskNumber, chatId }) => {
 const deleteNotification = async ({ messageId, chatId }) => {
   try {
     await telegramCall(
-      () => bot.deleteMessage(chatId, messageId),
+      () => bot.api.deleteMessage({ chat_id: chatId, message_id: messageId }),
       { action: 'deleteNotification', messageId }
     );
     logger.info(`Deleted from Telegram`, { messageId });
     return true;
   } catch (error) {
-    logger.error(`Telegram delete failed`, { messageId, error: error.message, code: error.code });
+    logger.error(`Telegram delete failed`, { messageId, error: getErrorMessage(error), code: error?.code });
     return false;
   }
 };
@@ -165,9 +171,11 @@ const deleteNotification = async ({ messageId, chatId }) => {
 const sendDm = async ({ telegramUserId, message, label }) => {
   try {
     await telegramCall(
-      () => bot.sendMessage(telegramUserId, message, {
+      () => bot.api.sendMessage({
+        chat_id: telegramUserId,
+        text: message,
         parse_mode: 'HTML',
-        disable_web_page_preview: true
+        link_preview_options: { is_disabled: true }
       }),
       { action: 'sendDm', telegramUserId }
     );
@@ -176,35 +184,37 @@ const sendDm = async ({ telegramUserId, message, label }) => {
   } catch (error) {
     logger.warn('DM send failed (user may not have started bot)', {
       telegramUserId,
-      error: error.message
+      error: getErrorMessage(error)
     });
     return false;
   }
 };
 
 const setupCommands = (template) => {
-  bot.onText(/^\/start$/, async (msg) => {
-    if (msg.chat.type !== 'private') return;
+  bot.command('start', async (ctx) => {
+    if (ctx.chat?.type !== 'private') return;
 
     const message = template.render(template.startLines, {});
     try {
       await telegramCall(
-        () => bot.sendMessage(msg.chat.id, message, {
+        () => ctx.reply(message, {
           parse_mode: 'HTML',
-          disable_web_page_preview: true
+          link_preview_options: { is_disabled: true }
         }),
         { action: 'startCommand' }
       );
     } catch (error) {
-      logger.error('Failed to send /start response', { error: error.message });
+      logger.error('Failed to send /start response', { error: getErrorMessage(error) });
     }
   });
 
-  bot.on('polling_error', (error) => {
-    logger.warn('Bot polling error', { code: error.code, message: error.message });
+  bot.startPolling(undefined, {
+    onError: (error) => {
+      logger.warn('Bot polling error', { code: error?.code, message: getErrorMessage(error) });
+    }
+  }).catch((error) => {
+    logger.error('Bot polling stopped', { code: error?.code, error: getErrorMessage(error), stack: error?.stack });
   });
-
-  bot.startPolling();
   logger.info('Bot polling started');
 };
 
