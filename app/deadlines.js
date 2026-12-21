@@ -5,7 +5,8 @@ const db = require('./database');
 const telegramService = require('./telegram');
 const template = require('./template');
 const { getTelegramUserId } = require('./users');
-const { escapeHtml, formatDate } = require('./formatters');
+const { escapeHtml, formatDate, formatTaskReference } = require('./formatters');
+const planeApi = require('./plane-api');
 const logger = require('./logger');
 const { CronExpressionParser } = require('cron-parser');
 const { ENV } = require('./config');
@@ -44,20 +45,26 @@ const scheduleNext = (cronExpr, config) => {
   }, delay);
 };
 
-const buildIssueUrl = (taskNumber, baseUrl, workspaceSlug) => {
-  if (!taskNumber || !baseUrl || !workspaceSlug) return null;
-  return `${baseUrl}/${workspaceSlug}/issues/${taskNumber}`;
-};
-
-const buildApproachingMessage = (deadline, daysUntil, config) => {
+const buildApproachingMessage = async (deadline, daysUntil, config) => {
   const { labels } = template;
+  const { baseUrl, workspaceSlug, apiKey } = config;
+  const projectId = deadline.project;
+  const [project, issue] = await Promise.all([
+    planeApi.getProject(projectId, baseUrl, workspaceSlug, apiKey),
+    planeApi.getIssueDetails(deadline.task_number, projectId, baseUrl, workspaceSlug, apiKey)
+  ]);
+  const { issueUrl, projectLine } = formatTaskReference({
+    id: deadline.task_number,
+    project: projectId,
+    sequence_id: issue?.sequence_id
+  }, project, config);
   const taskName = escapeHtml(deadline.task_name);
-  const issueUrl = buildIssueUrl(deadline.task_number, config.baseUrl, config.workspaceSlug);
   const taskHeader = issueUrl ? `<a href="${issueUrl}">${taskName}</a>` : taskName;
   const formattedDate = escapeHtml(formatDate(deadline.target_date, labels.dateFormat));
 
   return template.render(template.reminderApproachingLines, {
     taskHeader,
+    projectLine,
     deadline: formattedDate,
     days: String(daysUntil)
   });
@@ -135,7 +142,7 @@ const checkDeadlines = async (config) => {
     if (missed.length > 0) {
       // Pick smallest missed milestone (closest to deadline, most urgent) for message
       const milestone = missed[missed.length - 1];
-      const message = buildApproachingMessage(deadline, daysUntil, config);
+      const message = await buildApproachingMessage(deadline, daysUntil, config);
       const { sent, hasUnmapped } = await sendDmToAssignees(deadline.assignees, message);
       if (sent || hasUnmapped) {
         // Mark ALL missed milestones as notified (not just the one we sent)

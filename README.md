@@ -39,7 +39,7 @@ Put these in `config/` (gitignored).
 }
 ```
 
-`template.json` overrides the default message template. Only set what you want to change. See `app/template.js` for defaults.
+`template.json` overrides the default message template. Only set what you want to change. See `app/template.js` for defaults. If you override the lines for task notifications or deadline reminders, add `{projectLine}` immediately below the task header to show `KEY-123 · Project Name`.
 
 ## License
 

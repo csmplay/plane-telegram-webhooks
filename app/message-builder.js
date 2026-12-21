@@ -8,7 +8,7 @@ const {
   formatDate,
   translatePriority,
   translateState,
-  generateTaskNumber,
+  formatTaskReference,
   formatHashtags
 } = require('./formatters');
 
@@ -18,20 +18,19 @@ const formatUserMention = (user) => {
   return tgId ? `<a href="tg://user?id=${tgId}">${escaped}</a>` : escaped;
 };
 
-const buildMessage = ({ issue, activity, projectIdentifier, baseUrl, workspaceSlug }) => {
+const buildMessage = ({ issue, activity, project, baseUrl, workspaceSlug }) => {
   const { labels } = template;
 
   const stateGroup = issue.state?.group || 'backlog';
   const stateEmoji = labels.stateEmojis[stateGroup] || labels.stateEmojis.default;
 
-  const taskNumber = generateTaskNumber(projectIdentifier, issue.sequence_id);
+  const { issueUrl, projectLine } = formatTaskReference(issue, project, { baseUrl, workspaceSlug });
   const taskName = escapeHtml(issue.name);
   let header;
 
-  if (issue.sequence_id && workspaceSlug && projectIdentifier) {
-    const issueUrl = `${baseUrl}/${workspaceSlug}/browse/${projectIdentifier}-${issue.sequence_id}`;
+  if (issueUrl) {
     header = labels.header.withLink
-      .replace('{issueUrl}', issueUrl)
+      .replace('{issueUrl}', () => issueUrl)
       .replace('{stateEmoji}', stateEmoji)
       .replace('{taskName}', taskName);
   } else {
@@ -70,6 +69,7 @@ const buildMessage = ({ issue, activity, projectIdentifier, baseUrl, workspaceSl
 
   return template.render(template.lines, {
     header,
+    projectLine,
     description: issue.description || labels.noDescription,
     dateLabel,
     date,

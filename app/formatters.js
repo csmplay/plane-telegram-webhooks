@@ -341,6 +341,25 @@ const generateTaskNumber = (projectIdentifier, sequenceId) => {
   return `${projectIdentifier || 'TASK'}-${sequenceId || '?'}`;
 };
 
+const formatTaskReference = (issue, project, { baseUrl, workspaceSlug }) => {
+  const taskKey = project?.identifier && issue.sequence_id
+    ? generateTaskNumber(project.identifier, issue.sequence_id)
+    : '';
+  const projectLine = escapeHtml([taskKey || project?.identifier, project?.name].filter(Boolean).join(' · '));
+
+  let issueUrl;
+  if (baseUrl && workspaceSlug) {
+    const workspaceUrl = `${baseUrl}/${encodeURIComponent(workspaceSlug)}`;
+    if (taskKey) {
+      issueUrl = `${workspaceUrl}/browse/${encodeURIComponent(taskKey)}`;
+    } else if (issue.project && issue.id) {
+      issueUrl = `${workspaceUrl}/projects/${encodeURIComponent(issue.project)}/issues/${encodeURIComponent(issue.id)}`;
+    }
+  }
+
+  return { projectLine, issueUrl: escapeHtml(issueUrl).replace(/"/g, '&quot;') };
+};
+
 const toHashtag = (name) => {
   const trimmed = String(name || '').trim();
   if (!trimmed) return '';
@@ -357,5 +376,6 @@ module.exports = {
   translatePriority,
   translateState,
   generateTaskNumber,
+  formatTaskReference,
   formatHashtags
 };

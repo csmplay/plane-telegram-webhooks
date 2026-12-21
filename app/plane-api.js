@@ -91,7 +91,7 @@ const getUserDisplayName = async (userId, baseUrl, workspaceSlug, apiKey) => {
   }
 };
 
-const getProjectIdentifier = async (projectId, baseUrl, workspaceSlug, apiKey) => {
+const getProject = async (projectId, baseUrl, workspaceSlug, apiKey) => {
   if (!projectId || !apiKey || !baseUrl || !workspaceSlug) return null;
 
   const cacheKey = `project:${workspaceSlug}:${projectId}`;
@@ -99,15 +99,15 @@ const getProjectIdentifier = async (projectId, baseUrl, workspaceSlug, apiKey) =
   if (cached !== cache.MISSING) return cached;
 
   try {
-    const data = await apiGet(`${baseUrl}/api/v1/workspaces/${workspaceSlug}/projects/`, apiKey);
-    const results = data.results || data;
-    if (!Array.isArray(results)) return null;
-
-    const identifier = results.find(p => p.id === projectId)?.identifier || null;
-    cache.set(cacheKey, identifier);
-    return identifier;
+    const { identifier, name } = await apiGet(
+      `${baseUrl}/api/v1/workspaces/${workspaceSlug}/projects/${encodeURIComponent(projectId)}/`,
+      apiKey
+    );
+    const project = { identifier, name };
+    cache.set(cacheKey, project);
+    return project;
   } catch (err) {
-    logger.warn(`Failed to fetch project identifier`, { projectId, error: err.message });
+    logger.warn(`Failed to fetch project`, { projectId, error: err.message });
     return null;
   }
 };
@@ -178,4 +178,4 @@ const getIssueDetails = async (issueId, projectId, baseUrl, workspaceSlug, apiKe
   }
 };
 
-module.exports = { getUserDisplayName, getProjectIdentifier, getStateGroup, getIssueDetails };
+module.exports = { getUserDisplayName, getProject, getStateGroup, getIssueDetails };

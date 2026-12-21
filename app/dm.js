@@ -9,6 +9,7 @@ const {
   formatDate,
   translatePriority,
   translateState,
+  formatTaskReference,
   generateTaskNumber
 } = require('./formatters');
 const logger = require('./logger');
@@ -95,25 +96,22 @@ const buildChangeLines = (changes) => {
   }).filter(Boolean);
 };
 
-const buildDMMessage = (issue, changes, baseUrl, workspaceSlug, projectIdentifier) => {
+const buildDMMessage = (issue, changes, config, project) => {
+  const { issueUrl, projectLine } = formatTaskReference(issue, project, config);
   const taskName = escapeHtml(issue.name);
-
-  let taskHeader = taskName;
-  if (issue.sequence_id && workspaceSlug && projectIdentifier) {
-    const issueUrl = `${baseUrl}/${workspaceSlug}/browse/${projectIdentifier}-${issue.sequence_id}`;
-    taskHeader = `<a href="${issueUrl}">${taskName}</a>`;
-  }
+  const taskHeader = issueUrl ? `<a href="${issueUrl}">${taskName}</a>` : taskName;
 
   const changeLines = buildChangeLines(changes);
   if (!changeLines.length) return null;
 
   return template.render(template.dmLines, {
     header: taskHeader,
+    projectLine,
     changes: changeLines.join('\n')
   });
 };
 
-const handleUpdate = async (issue, activity, config, projectIdentifier) => {
+const handleUpdate = async (issue, activity, config, project) => {
   const field = activity?.field;
   if (!field || !TRACKED_FIELDS.includes(field)) return;
 
@@ -194,11 +192,11 @@ const handleUpdate = async (issue, activity, config, projectIdentifier) => {
   }
 
   for (const planeUserId of uniqueUserIds) {
-    queueDM(planeUserId, issue, change, config, projectIdentifier);
+    queueDM(planeUserId, issue, change, config, project);
   }
 };
 
-const queueDM = (telegramUserId, issue, change, config, projectIdentifier) => {
+const queueDM = (telegramUserId, issue, change, config, project) => {
   const debounceKey = `issue:${issue.id}`;
 
   let entry = pendingDMs.get(debounceKey);
@@ -208,7 +206,7 @@ const queueDM = (telegramUserId, issue, change, config, projectIdentifier) => {
       changes: [],
       allAffectedIds: new Set(),
       config,
-      projectIdentifier,
+      project,
       gen: ++generation
     };
     pendingDMs.set(debounceKey, entry);
@@ -218,7 +216,7 @@ const queueDM = (telegramUserId, issue, change, config, projectIdentifier) => {
     }, DM_DEBOUNCE_MS);
 
     logger.info('Scheduled DM notification', {
-      taskNumber: `${projectIdentifier}-${issue.sequence_id}`
+      taskNumber: generateTaskNumber(project?.identifier, issue.sequence_id)
     });
   }
 
@@ -256,9 +254,8 @@ const sendPendingDM = async (debounceKey, gen) => {
   const message = buildDMMessage(
     entry.issue,
     entry.changes,
-    entry.config.baseUrl,
-    entry.config.workspaceSlug,
-    entry.projectIdentifier
+    entry.config,
+    entry.project
   );
 
   if (!message) return;
@@ -305,16 +302,6 @@ const handleComment = async (commentData, activity, config) => {
 
   if (!issueId) return;
 
-  let projectIdentifier = null;
-  if (config.baseUrl && config.apiKey && config.workspaceSlug && projectId) {
-    projectIdentifier = await planeApi.getProjectIdentifier(
-      projectId,
-      config.baseUrl,
-      config.workspaceSlug,
-      config.apiKey
-    );
-  }
-
   const issueDetails = await planeApi.getIssueDetails(
     issueId,
     projectId,
@@ -334,21 +321,20 @@ const handleComment = async (commentData, activity, config) => {
   const commentAuthor = activity?.actor?.display_name || 'Unknown';
   const commentAuthorId = commentData?.actor || activity?.actor?.id;
 
-  const taskName = issueDetails.name;
-  const taskNumber = generateTaskNumber(projectIdentifier, issueDetails.sequence_id);
-
-  let taskHeader = escapeHtml(taskName);
-  if (issueDetails.sequence_id && config.workspaceSlug && projectIdentifier) {
-    const issueUrl = `${config.baseUrl}/${config.workspaceSlug}/browse/${projectIdentifier}-${issueDetails.sequence_id}`;
-    taskHeader = `<a href="${issueUrl}">${escapeHtml(taskName)}</a>`;
-  }
+  const project = await planeApi.getProject(
+    projectId, config.baseUrl, config.workspaceSlug, config.apiKey
+  );
+  const { issueUrl, projectLine } = formatTaskReference({ ...issueDetails, project: projectId }, project, config);
+  const taskName = escapeHtml(issueDetails.name);
+  const taskHeader = issueUrl ? `<a href="${issueUrl}">${taskName}</a>` : taskName;
 
   const cleanedComment = commentHtml.replace(/<[^>]+>/g, '').trim();
 
   const message = template.render(template.dmCommentLines, {
     commentAuthor: escapeHtml(commentAuthor),
     commentText: escapeHtml(cleanedComment.substring(0, 200)),
-    taskHeader
+    taskHeader,
+    projectLine
   });
 
   const displayNames = new Map();

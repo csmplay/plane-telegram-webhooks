@@ -57,6 +57,7 @@ const parseBody = (body) => {
     const { event, action, activity, data } = parsed;
 
     if (!data) return null;
+    const project = data.project || parsed.project;
 
     if (event === 'issue_comment') {
       return {
@@ -64,13 +65,12 @@ const parseBody = (body) => {
         action,
         webhookId: parsed.webhook_id || null,
         activity,
-        project: data.project || parsed.project,
         created_by: data.actor || data.created_by || parsed.created_by,
         commentData: {
           id: data.id,
           comment_html: data.comment_html,
           issue: data.issue,
-          project: data.project,
+          project,
           created_at: data.created_at,
           actor: data.actor
         },
@@ -88,7 +88,7 @@ const parseBody = (body) => {
           state: null,
           start_date: null,
           target_date: null,
-          project: data.project
+          project
         }
       };
     }
@@ -102,7 +102,6 @@ const parseBody = (body) => {
       action,
       webhookId: parsed.webhook_id || null,
       activity,
-      project: data.project || parsed.project,
       created_by: data.created_by || parsed.created_by,
       issue: {
         name: data.name,
@@ -118,7 +117,7 @@ const parseBody = (body) => {
         state: data.state,
         start_date: data.start_date,
         target_date: data.target_date,
-        project: data.project
+        project
       }
     };
   } catch {
@@ -180,19 +179,13 @@ const handleNotification = (config) => async (req, res) => {
     const stateGroup = payload.issue.state?.group || 'backlog';
     const isFinished = stateGroup === 'completed' || stateGroup === 'cancelled';
 
-    let projectIdentifier = null;
+    const project = await planeApi.getProject(
+      payload.issue.project, config.baseUrl, config.workspaceSlug, config.apiKey
+    );
+    const projectIdentifier = project?.identifier;
     let creatorName = null;
 
     if (config.baseUrl && config.apiKey && config.workspaceSlug) {
-      if (payload.project) {
-        projectIdentifier = await planeApi.getProjectIdentifier(
-          payload.project,
-          config.baseUrl,
-          config.workspaceSlug,
-          config.apiKey
-        );
-      }
-
       if (payload.created_by) {
         creatorName = await planeApi.getUserDisplayName(
           payload.created_by,
@@ -242,7 +235,7 @@ const handleNotification = (config) => async (req, res) => {
         payload.issue,
         payload.activity,
         config,
-        projectIdentifier
+        project
       );
     }
 
@@ -260,7 +253,7 @@ const handleNotification = (config) => async (req, res) => {
     const message = buildMessage({
       issue: payload.issue,
       activity,
-      projectIdentifier,
+      project,
       baseUrl: config.baseUrl,
       workspaceSlug: config.workspaceSlug
     });

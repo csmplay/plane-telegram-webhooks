@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Available templates (all use {key} placeholders, emojis auto-injected from config):
+// {projectLine} renders as KEY-123 · Project Name when available in task notifications and reminders.
 //
 // lines (channel notification):
 //   {header}            - task header with link (built by message-builder)
@@ -99,6 +100,7 @@ const DEFAULT_LABELS = {
 
 const DEFAULT_LINES = [
   '{header}',
+  '{projectLine}',
   '',
   '{description}',
   '',
@@ -113,6 +115,7 @@ const DEFAULT_LINES = [
 
 const DEFAULT_DM_LINES = [
   '🛎 Task updated: <b>{header}</b>',
+  '{projectLine}',
   '',
   '{changes}',
 ];
@@ -120,6 +123,7 @@ const DEFAULT_DM_LINES = [
 const DEFAULT_DM_COMMENT_LINES = [
   '💬 New comment by {commentAuthor}',
   'in <b>{taskHeader}</b>',
+  '{projectLine}',
   '',
   '{commentText}',
   ''
@@ -160,6 +164,7 @@ const DEFAULT_REMINDER_APPROACHING_LINES = [
   '⏰ Deadline in {days} day(s)!',
   '',
   'Task: <b>{taskHeader}</b>',
+  '{projectLine}',
   'Due: <b>{deadline}</b>',
 ];
 
